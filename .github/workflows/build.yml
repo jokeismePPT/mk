@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 下载SDL2源码
+        run: |
+          wget -q https://github.com/libsdl-org/SDL/releases/download/release-2.30.0/SDL2-2.30.0.tar.gz
+          tar xzf SDL2-2.30.0.tar.gz
+
+      - name: 组装安卓工程
+        run: |
+          cp -r SDL2-2.30.0/android-project android-project
+          mkdir -p android-project/app/jni/SDL
+          cp -r SDL2-2.30.0/* android-project/app/jni/SDL/
+          rm -rf android-project/app/jni/SDL/android-project
+          cp main.cpp android-project/app/jni/src/main.cpp
+          cat > android-project/app/jni/src/Android.mk <<'EOF'
+          LOCAL_PATH := $(call my-dir)
+          include $(CLEAR_VARS)
+          LOCAL_MODULE := main
+          SDL_PATH := ../SDL
+          LOCAL_C_INCLUDES := $(LOCAL_PATH)/$(SDL_PATH)/include
+          LOCAL_SRC_FILES := main.cpp
+          LOCAL_SHARED_LIBRARIES := SDL2
+          LOCAL_LDLIBS := -lGLESv1_CM -lGLESv2 -llog
+          include $(BUILD_SHARED_LIBRARY)
+          EOF
+          cat > android-project/app/jni/Application.mk <<'EOF'
+          APP_STL := c++_shared
+          APP_PLATFORM := android-19
+          APP_ABI := arm64-v8a
+          EOF
+
+      - name: 编译APK
+        run: |
+          cd android-project
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: 发布APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 第${{ github.run_number }}次编译
+          files: android-project/app/build/outputs/apk/debug/app-debug.apk
